@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>England Crime & Neighbourhood Explorer</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--ink:#18212b;--muted:#66717d;--line:#e3e8ed;--panel:#fff;--bg:#f4f6f8;--accent:#1d6b55}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:var(--bg)}
+header{background:#142d29;color:#fff;padding:18px 22px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}
+h1{font-size:20px;margin:0 0 3px}header p{margin:0;color:#d4e3de;font-size:12px}
+.wrap{max-width:1500px;margin:auto;padding:16px;display:grid;grid-template-columns:310px minmax(0,1fr);gap:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;box-shadow:0 1px 2px #17212b08}
+h2{font-size:14px;margin:0 0 12px}.field{margin:12px 0}.field label{display:block;font-weight:650;margin-bottom:5px;font-size:12px}
+select,input[type=file],input[type=text]{width:100%;padding:9px;border:1px solid #ccd5dc;border-radius:7px;background:white;color:var(--ink)}
+button,.btn{border:0;border-radius:8px;padding:9px 12px;background:var(--accent);color:white;font-weight:650;cursor:pointer;display:inline-block;text-decoration:none}
+button.secondary{background:#e9efec;color:#23483d}.small{font-size:11px;color:var(--muted)}.weights{display:grid;grid-template-columns:1fr 52px;gap:7px;align-items:center;margin:8px 0}.weights input{width:100%}
+main{min-width:0;display:grid;gap:14px}.topcards{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.metric strong{display:block;font-size:21px}.metric span{color:var(--muted);font-size:11px}
+#map{height:590px;border-radius:10px;background:#eaf0f3;border:1px solid var(--line)}
+.mapwrap{position:relative}.legend{position:absolute;z-index:500;bottom:16px;left:12px;background:#fffE;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font-size:11px}
+.grad{height:9px;width:160px;border-radius:8px;background:linear-gradient(90deg,#238b67,#e8cf6b,#b33b42);margin:5px 0}
+.status{padding:9px 10px;background:#f1f5f3;border-radius:8px;color:#315b4d;font-size:12px}
+.tablewrap{overflow:auto;max-height:260px}table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}th{position:sticky;top:0;background:#f7f9fa}
+#detail{font-size:12px;color:var(--muted);line-height:1.6}.pill{display:inline-block;background:#eef3f1;padding:3px 7px;border-radius:20px;font-size:11px;margin:2px}
+a{color:#155b49}.footer{max-width:1500px;margin:0 auto;padding:0 16px 20px;color:var(--muted);font-size:11px}
+@media(max-width:850px){.wrap{grid-template-columns:1fr}.topcards{grid-template-columns:1fr 1fr}#map{height:470px}}
+</style></head>
+<body>
+<header><div><h1>England Crime & Neighbourhood Explorer</h1><p>House-hunting research tool · England only · local-authority view</p></div><span class="pill">Prototype · bring official data</span></header>
+<div class="wrap">
+<aside class="panel">
+<h2>Explore and filter</h2>
+<div class="field"><label for="metric">Map metric</label><select id="metric"><option value="index">Combined Crime Index</option><option value="all-crime">All recorded crime</option><option value="violence">Violence against the person</option><option value="burglary">Residential burglary</option><option value="robbery">Robbery</option><option value="vehicle">Vehicle crime</option><option value="asb">Antisocial behaviour</option><option value="drugs">Drug offences</option><option value="damage">Criminal damage & arson</option><option value="public-order">Public order</option></select></div>
+<div class="field"><label for="period">Reporting period</label><select id="period"><option value="latest">Latest period in uploaded data</option><option value="all">All periods / average</option></select></div>
+<div class="field"><label for="search">Find a local authority</label><input id="search" type="text" placeholder="e.g. Watford, Sutton, Leeds"></div>
+<div class="field"><label>Combined index weights</label><div class="small">Adjust weights to reflect your household priorities. The app normalises weights automatically.</div>
+<div id="weights"></div><div class="small" id="weightTotal"></div></div>
+<div class="field"><label for="csv">Load official data CSV</label><input id="csv" type="file" accept=".csv,text/csv"><div class="small">Use the included template. Expected columns: area_code, area_name, period, category, offences, population.</div></div>
+<div class="field"><button id="template" class="secondary" style="width:100%">Download CSV template</button></div>
+<div class="status" id="status">No crime dataset loaded. The map is awaiting official data; no sample crime figures are shown.</div>
+<div class="field small"><b>How the index works</b><br>For each category: offences per 1,000 residents → percentile among English local authorities → weighted average. Higher index = higher relative recorded-crime burden. It is not an individual victim-risk estimate.</div>
+<div class="small"><b>Important:</b> category mapping and population denominators must be checked against the source file before treating the index as complete. Missing categories are not silently treated as zero.</div>
+</aside>
+<main>
+<div class="topcards">
+<div class="panel metric"><span>Authorities loaded</span><strong id="nAreas">0</strong><span>with usable records</span></div>
+<div class="panel metric"><span>Selected area</span><strong id="selectedName">None</strong><span id="selectedRate">Select a map area</span></div>
+<div class="panel metric"><span>Data period</span><strong id="dataPeriod">—</strong><span>from uploaded dataset</span></div>
+</div>
+<section class="panel mapwrap"><div id="map"></div><div class="legend"><b>Relative crime burden</b><div class="grad"></div><div style="display:flex;justify-content:space-between;width:160px"><span>Lower</span><span>Higher</span></div><div class="small">Percentile scale, not absolute risk</div></div></section>
+<section class="panel"><h2>Selected area — crime profile</h2><div id="detail">Click a local authority on the map after loading data.</div></section>
+<section class="panel"><h2>Area comparison / ranked results</h2><div class="tablewrap"><table><thead><tr><th>Local authority</th><th>Combined index</th><th>All crime / 1,000</th><th>Burglary / 1,000</th><th>Violence / 1,000</th><th>Period</th></tr></thead><tbody id="ranking"><tr><td colspan="6">Load the official dataset to populate this table.</td></tr></tbody></table></div></section>
+</main></div>
+<div class="footer">Sources intended: Home Office / ONS Community Safety Partnership recorded-crime tables; Police.uk for neighbourhood and street-level drill-down. Map boundaries are loaded from an external public GeoJSON source. Crime locations on Police.uk are anonymised approximations. This prototype does not yet connect to a live crime feed.</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const cats=[["violence","Violence against the person",25],["burglary","Residential burglary",20],["robbery","Robbery",15],["vehicle","Vehicle crime",10],["asb","Antisocial behaviour",10],["drugs","Drug offences",8],["damage","Criminal damage & arson",7],["public-order","Public order",5]];
+const labels=Object.fromEntries(cats.map(x=>[x[0],x[1]]));labels["all-crime"]="All recorded crime";
+let rows=[],areas={},selected=null,geo=null;
+const weights=document.getElementById('weights');
+cats.forEach(([k,n,w])=>{let d=document.createElement('div');d.className='weights';d.innerHTML=`<label for="w-${k}">${n}</label><input id="w-${k}" type="number" min="0" max="100" value="${w}">`;weights.appendChild(d)});
+function getWeights(){let o={};cats.forEach(([k])=>o[k]=Math.max(0,Number(document.getElementById('w-'+k).value)||0));return o}
+function weightSum(){let s=Object.values(getWeights()).reduce((a,b)=>a+b,0);document.getElementById('weightTotal').textContent='Total weight: '+s+' (automatically normalised)';return s}
+document.querySelectorAll('#weights input').forEach(x=>x.addEventListener('input',()=>{weightSum();calculate()}));weightSum();
+const map = L.map('map').setView([52.7, -1.8], 6);
+
+// OpenStreetMap standard raster tiles: no API key is required.
+// Use the canonical tile host directly (no subdomain rotation).
+// OpenStreetMap Standard raster tiles. Browser HTTP caching is intentionally
+// left enabled so the browser honours the server's Cache-Control / Expires / ETag
+// headers. Do not add no-cache headers or a tile-prefetch mechanism.
+const OSM_TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const osmTiles = L.tileLayer(OSM_TILE_URL, {
+  maxZoom: 19,
+  minZoom: 5,
+  noWrap: true,
+  keepBuffer: 1,
+  updateWhenIdle: true,
+  updateWhenZooming: false,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
+}).addTo(map);
+
+let tileLoadCount = 0;
+let tileErrorCount = 0;
+osmTiles.on('tileload', () => {
+  tileLoadCount++;
+  if (tileLoadCount >= 2) {
+    document.getElementById('status').textContent =
+      'OpenStreetMap tiles loaded. Upload an official crime CSV to display crime statistics.';
+  }
+});
+osmTiles.on('tileerror', () => {
+  tileErrorCount++;
+  document.getElementById('status').textContent =
+    'OpenStreetMap tiles could not be downloaded. The map is initialised, but your browser or network may be blocking tile.openstreetmap.org. Check the browser console/network tab, ad blocker, VPN or firewall. No API key is needed.';
+});
+
+L.control.scale({imperial: false}).addTo(map);
+
+const layer=L.geoJSON(null,{style:f=>styleFeature(f),onEachFeature:(f,l)=>{l.on('click',()=>selectArea(areaName(f.properties)));l.bindTooltip(areaName(f.properties));}}).addTo(map);
+function areaName(p){return p.LAD26NM||p.LAD25NM||p.LAD24NM||p.LAD23NM||p.LAD22NM||p.LAD21NM||p.LAD20NM||p.LAD19NM||p.LAD18NM||p.LAD17NM||p.LAD16NM||p.LAD15NM||p.LAD13NM||p.LAD_NAME||p.name||p.NAME||''}
+function areaCode(p){return p.LAD26CD||p.LAD25CD||p.LAD24CD||p.LAD23CD||p.LAD22CD||p.LAD21CD||p.LAD20CD||p.LAD19CD||p.LAD18CD||p.LAD17CD||p.LAD16CD||p.LAD15CD||p.LAD13CD||p.code||''}
+function currentVal(a){let m=document.getElementById('metric').value;return m==='index'?a.index:(a.rates[m]??null)}
+function colour(v){if(v==null||!isFinite(v))return '#d9dee3';return v<25?'#238b67':v<50?'#86b98b':v<75?'#e8cf6b':'#b33b42'}
+function styleFeature(f){let a=areas[areaCode(f.properties)]||areas[areaName(f.properties)];return{color:'#fff',weight:.65,fillColor:colour(a?currentVal(a):null),fillOpacity:.78}}
+function areaKey(r){return r.area_code||r.area_name}
+function percentile(vals,v){let a=vals.filter(Number.isFinite).sort((x,y)=>x-y);if(!a.length)return null;let n=a.filter(x=>x<=v).length;return 100*n/a.length}
+function calculate(){
+ let grouped={};rows.forEach(r=>{let key=areaKey(r);if(!grouped[key])grouped[key]={name:r.area_name,code:r.area_code,periods:{}};let p=r.period||'unspecified';if(!grouped[key].periods[p])grouped[key].periods[p]={population:Number(r.population)||null,cats:{}};grouped[key].periods[p].cats[r.category]=(grouped[key].periods[p].cats[r.category]||0)+(Number(r.offences)||0)});
+ let periodOpt=document.getElementById('period').value;
+ let list=Object.values(grouped).map(a=>{let ps=Object.keys(a.periods).sort();let p=periodOpt==='latest'?ps[ps.length-1]:ps[ps.length-1];let rec=a.periods[p]||{};let pop=rec.population;let rates={};Object.keys(rec.cats||{}).forEach(k=>{rates[k]=pop?rec.cats[k]/pop*1000:null});return{...a,period:p,population:pop,rates}});
+ let metricKeys=cats.map(c=>c[0]);let percentiles={};metricKeys.forEach(k=>{let vals=list.map(a=>a.rates[k]).filter(Number.isFinite);percentiles[k]=list.map(a=>a.rates[k]==null?null:percentile(vals,a.rates[k]))});
+ let w=getWeights(),sum=Object.values(w).reduce((a,b)=>a+b,0);
+ list.forEach((a,i)=>{let total=0,used=0;metricKeys.forEach(k=>{let p=percentiles[k][i];if(p!=null&&w[k]>0){total+=p*w[k];used+=w[k]}});a.index=used?total/used:null;a.coverage=sum?used/sum:0});
+ areas={};list.forEach(a=>{areas[a.code]=a;areas[a.name]=a});
+ document.getElementById('nAreas').textContent=list.filter(a=>a.index!=null).length;
+ let periods=[...new Set(list.map(a=>a.period))];document.getElementById('dataPeriod').textContent=periods.length===1?periods[0]:(periods.length+' periods');
+ let tbody=document.getElementById('ranking');tbody.innerHTML='';
+ list.sort((a,b)=>(b.index??-1)-(a.index??-1)).forEach(a=>{let tr=document.createElement('tr');tr.innerHTML=`<td><a href="#" data-code="${a.code}">${a.name}</a></td><td>${a.index==null?'—':a.index.toFixed(1)}</td><td>${fmt(a.rates['all-crime'])}</td><td>${fmt(a.rates.burglary)}</td><td>${fmt(a.rates.violence)}</td><td>${a.period}</td>`;tr.querySelector('a').onclick=e=>{e.preventDefault();selectArea(a.name)};tbody.appendChild(tr)});
+ layer.setStyle(styleFeature);if(selected)selectArea(selected);
+}
+function fmt(x){return x==null?'—':x.toFixed(1)}
+function selectArea(name){selected=name;let a=areas[name];document.getElementById('selectedName').textContent=name||'None';if(!a){document.getElementById('selectedRate').textContent='No uploaded crime data matched this area';return}
+ document.getElementById('selectedRate').textContent=a.index==null?'Index unavailable':'Index '+a.index.toFixed(1)+'/100';
+ let html=`<div><span class="pill">Period: ${a.period}</span><span class="pill">Population denominator: ${a.population??'not supplied'}</span><span class="pill">Index category coverage: ${(a.coverage*100).toFixed(0)}%</span></div><p>Higher category percentiles mean higher recorded-crime rates relative to the English local authorities represented in the uploaded data.</p><table><tr><th>Category</th><th>Offences per 1,000</th></tr>`;
+ cats.forEach(([k,n])=>html+=`<tr><td>${n}</td><td>${fmt(a.rates[k])}</td></tr>`);html+='</table><p class="small">This is a relative comparison, not a prediction of personal victimisation. A category missing from the source is treated as unavailable, not zero.</p>';document.getElementById('detail').innerHTML=html;
+}
+function parseCSV(text){let lines=text.replace(/^\uFEFF/,'').trim().split(/\r?\n/);let headers=lines.shift().split(',').map(s=>s.trim().toLowerCase());return lines.map(line=>{let vals=line.split(',');let o={};headers.forEach((h,i)=>o[h]=(vals[i]||'').trim());return o}).filter(x=>x.area_name&&x.category)}
+document.getElementById('csv').addEventListener('change',async e=>{let f=e.target.files[0];if(!f)return;try{rows=parseCSV(await f.text());calculate();document.getElementById('status').textContent=`Loaded ${rows.length.toLocaleString()} records. Check category labels and periods before interpreting results.`}catch(err){document.getElementById('status').textContent='Could not read this CSV. Please use the supplied template.'}});
+document.getElementById('metric').addEventListener('change',()=>layer.setStyle(styleFeature));
+document.getElementById('period').addEventListener('change',calculate);
+document.getElementById('search').addEventListener('input',e=>{let q=e.target.value.toLowerCase();if(!q)return;let f=layer.getLayers().find(l=>areaName(l.feature.properties).toLowerCase().includes(q));if(f){map.fitBounds(f.getBounds());f.openTooltip()}});
+document.getElementById('template').onclick=()=>{let s='area_code,area_name,period,category,offences,population\n';let b=new Blob([s],{type:'text/csv'});let u=URL.createObjectURL(b);let a=document.createElement('a');a.href=u;a.download='england_crime_data_template.csv';a.click();URL.revokeObjectURL(u)};
+const boundaryURL='https://raw.githubusercontent.com/martinjc/UK-GeoJSON/master/json/eng/lad.json';
+fetch(boundaryURL).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(g=>{geo=g;layer.addData(g);let b=layer.getBounds();if(b.isValid())map.fitBounds(b);else throw Error('No boundary features found')}).catch(err=>{document.getElementById('status').textContent='England boundary outlines could not be loaded ('+err.message+'). Check access to raw.githubusercontent.com. OpenStreetMap tiles and boundary outlines are separate services.';});
+</script></body></html>
